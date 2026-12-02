@@ -105,6 +105,53 @@
       </div>
     </div>
 
+    <!-- Device Log Management Card -->
+    <div class="bg-gray-800 rounded-xl p-5 border border-gray-700 shadow-lg text-white mb-6">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-lg font-semibold tracking-wide flex items-center gap-2">
+          <svg class="w-5 h-5 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+          </svg>
+          LineScale Memory Logs
+        </h2>
+        <span class="text-xs bg-gray-700 text-gray-300 px-2.5 py-1 rounded-full">Index: 0–99</span>
+      </div>
+
+      <div class="flex flex-col sm:flex-row gap-3 items-center">
+        <!-- Log Index Input -->
+        <div class="relative w-full sm:w-36">
+          <input 
+            type="number" 
+            id="logIndexInput" 
+            min="0" 
+            max="99" 
+            value="0" 
+            placeholder="0"
+            class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-center text-white font-mono focus:outline-none focus:border-blue-500"
+          />
+        </div>
+
+        <!-- Pull Log Button (Triggers ESP32 over MQTT) -->
+        <button 
+          onclick="requestDeviceLog()"
+          class="w-full sm:w-auto bg-blue-600 hover:bg-blue-500 text-white font-medium px-4 py-2 rounded-lg transition-colors flex items-center justify-center gap-2"
+        >
+          Request Log from Scale
+        </button>
+
+        <!-- Export Historical Logs to CSV -->
+        <button 
+          onclick="downloadDeviceLogsCSV()"
+          class="w-full sm:w-auto bg-gray-700 hover:bg-gray-600 text-white font-medium px-4 py-2 rounded-lg transition-colors flex items-center justify-center gap-2"
+        >
+          Download CSV
+        </button>
+      </div>
+
+      <!-- Status / Feedback Message -->
+      <div id="logStatusMsg" class="text-xs mt-3 text-gray-400 font-mono hidden"></div>
+    </div>
+
   </main>
 
   <!-- Mobile Control Deck -->
