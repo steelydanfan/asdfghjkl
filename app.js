@@ -11,6 +11,7 @@ const PRODUCT_SLUG = "linescale-3-lte";
 const BROKER_URL = "wss://l081104a.ala.eu-central-1.emqxsl.com:8084/mqtt";
 const TOPIC_UPLINK = `dtck-pub/${PRODUCT_SLUG}/${DEVICE_ID}/DATA`;
 const TOPIC_DOWNLINK = `dtck/${PRODUCT_SLUG}/${DEVICE_ID}/CMD`;
+const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwWEAiQAf-ut_wcW7y8O7X5ymJnA2CenZeNeZE52k74GUTLyLLlAktZS-7fV7W04MgF/exec";
 
 // --- UI Elements ---
 const statusDot = document.getElementById('statusDot');
@@ -100,6 +101,126 @@ function updateChart(tensionValue, unitStr) {
   rebuildChart();
 }
 
+// --- 1. Request On-Device Memory Log from Scale ---
+function requestDeviceLog() {
+  const input = document.getElementById('logIndexInput');
+  const statusMsg = document.getElementById('logStatusMsg');
+  const index = parseInt(input.value, 10);
+
+  if (isNaN(index) || index < 0 || index > 99) {
+    alert("Please enter a valid log index between 0 and 99.");
+    return;
+  }
+
+  if (!client || !client.connected) {
+    alert("MQTT Client is offline. Cannot send command.");
+    return;
+  }
+
+  // Format payload expected by ESP32 (LOG X)
+  const payload = `LOG ${index}`;
+
+  client.publish(TOPIC_DOWNLINK, payload, { qos: 1 }, (err) => {
+    if (!err) {
+      statusMsg.textContent = `[${new Date().toLocaleTimeString()}] Sent command: ${payload} to scale...`;
+      statusMsg.classList.remove('hidden', 'text-red-400');
+      statusMsg.classList.add('text-blue-400');
+    } else {
+      statusMsg.textContent = `Failed to publish command: ${err.message}`;
+      statusMsg.classList.remove('hidden', 'text-blue-400');
+      statusMsg.classList.add('text-red-400');
+    }
+  });
+}
+
+// --- 2. Download Logged Data directly as CSV ---
+async function downloadDeviceLogsCSV() {
+  const statusMsg = document.getElementById('logStatusMsg');
+  statusMsg.textContent = "Fetching log file from Google Drive...";
+  statusMsg.classList.remove('hidden', 'text-red-400');
+  statusMsg.classList.add('text-blue-400');
+
+  try {
+    // Fetch logs from Google Script GET endpoint
+    const response = await fetch(GOOGLE_SCRIPT_URL);
+    if (!response.ok) throw new Error("Network response was not ok");
+    
+    const logs = await response.json();
+    if (!logs || logs.length === 0) {
+      alert("No log data available to export.");
+      return;
+    }
+
+    // Convert JSON array to CSV format
+    const headers = ["Timestamp", "Device ID", "Tension", "Peak Load", "Scale Battery", "Module Battery"];
+    const csvRows = [headers.join(",")];
+
+    logs.forEach(row => {
+      const values = [
+        `"${row.timestamp}"`,
+        `"${row.device_id}"`,
+        row.tension,
+        row.peak,
+        `"${row.scale_bat}"`,
+        row.module_bat
+      ];
+      csvRows.push(values.join(","));
+    });
+
+    const csvContent = "data:text/csv;charset=utf-8," + csvRows.join("\n");
+    const encodedUri = encodeURI(csvContent);
+    
+    // Create hidden download link and click it
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", `ls3_logs_${new Date().toISOString().slice(0,10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+
+    statusMsg.textContent = `Successfully exported ${logs.length} logs to CSV!`;
+  } catch (err) {
+    console.error("CSV Download Error:", err);
+    statusMsg.textContent = `Export failed: ${err.message}`;
+    statusMsg.classList.remove('text-blue-400');
+    statusMsg.classList.add('text-red-400');
+  }
+}
+
+// --- Fetch Historical Logs from Google Drive ---
+async function fetchHistoryFromDrive() {
+  try {
+    console.log("Fetching historical logs from Google Drive...");
+    const response = await fetch(GOOGLE_SCRIPT_URL);
+    if (!response.ok) throw new Error("Failed to fetch logs");
+    
+    const historicalData = await response.json();
+    
+    // Clear current history
+    chartRawHistory = [];
+    
+    historicalData.forEach(log => {
+      // Convert ISO timestamp to local time format
+      const logDate = new Date(log.timestamp);
+      const timeStr = logDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      
+      // We assume historical data was stored in kN (as handled by ESP32)
+      chartRawHistory.push({
+        time: timeStr,
+        value: log.tension,
+        unit: 'kN' // Google sheet stores raw numbers, ESP32 sends them as base kN
+      });
+    });
+
+    // Rebuild the chart with the new historical data
+    rebuildChart();
+    console.log(`Loaded ${historicalData.length} historical points.`);
+    
+  } catch (error) {
+    console.error("Error loading history from Drive:", error);
+  }
+}
+
 // --- Authentication & MQTT Engine ---
 window.addEventListener('load', () => {
   const savedUser = localStorage.getItem('ls3_mqtt_user');
@@ -134,7 +255,7 @@ window.attemptLogin = function() {
   if (client) client.end();
   client = mqtt.connect(BROKER_URL, options);
 
-  client.on('connect', () => {
+client.on('connect', () => {
     document.getElementById('loginScreen').classList.add('hidden');
     localStorage.setItem('ls3_mqtt_user', user);
     localStorage.setItem('ls3_mqtt_pass', pass);
@@ -143,7 +264,11 @@ window.attemptLogin = function() {
     statusDot.className = "w-3 h-3 rounded-full bg-emerald-500";
     statusText.textContent = "CONNECTED";
     statusText.className = "text-xs font-bold tracking-wider uppercase text-emerald-400";
+    
     client.subscribe(TOPIC_UPLINK);
+
+    // Fetch history to populate the chart immediately
+    fetchHistoryFromDrive();
   });
 
   client.on('error', (err) => {
@@ -268,5 +393,15 @@ window.toggleRate = () => {
     sendCommand('F');
     btn.textContent = "Fast 40Hz";
     isFastRate = true;
+  }
+};
+
+window.fetchDeviceLog = (index) => {
+  if (client && client.connected) {
+    // Send the command string to the ESP32
+    client.publish(TOPIC_DOWNLINK, `LOG ${index}`, { qos: 1 });
+    console.log(`Requested device log: ${index}`);
+  } else {
+    alert("MQTT Offline.");
   }
 };
